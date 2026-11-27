@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Leads — Clive Call Events</title>
+<link href="https://api.fontshare.com/v2/css?f[]=switzer@400,500,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<style>
+  body { background: var(--paper); }
+  .admin { padding-block: var(--space-12); }
+  .admin h1 { font-family: var(--font-display); font-size: var(--text-xl); }
+  .bar { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: end; margin: var(--space-6) 0; }
+  .bar .field { width: min(100%, 340px); }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: var(--space-3); margin-bottom: var(--space-6); }
+  .kpi { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: var(--space-4); }
+  .kpi b { display: block; font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+  .kpi span { font-size: var(--text-xs); color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+  .tbl-wrap { overflow-x: auto; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: var(--text-sm); min-width: 900px; }
+  th, td { text-align: left; padding: .65rem .8rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); background: var(--cream); position: sticky; top: 0; }
+  td small { display: block; color: var(--muted); }
+  td select { font: inherit; padding: .3rem .4rem; border-radius: 6px; border: 1px solid #d6c9b6; background: var(--paper); }
+  .sub { background: var(--cream); border-radius: 10px; padding: var(--space-4); margin-bottom: var(--space-6); font-size: var(--text-sm); }
+  .sub code { display: block; word-break: break-all; background: #fff; border: 1px solid var(--line); padding: .5rem; border-radius: 6px; margin: .5rem 0; font-size: var(--text-xs); }
+  .empty { padding: var(--space-8); text-align: center; color: var(--muted); }
+  @media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+</style>
+<script>window.__API_BASE__ = 'https://clivecallevents.pplx.app/port/8000';</script>
+</head>
+<body>
+<main class="wrap admin">
+  <h1>Leads</h1>
+  <form class="bar" id="login">
+    <div class="field"><label for="key">Owner key</label><input id="key" type="password" autocomplete="current-password" required></div>
+    <button class="btn" type="submit">Load leads</button>
+    <p class="form-error" id="err" role="alert"></p>
+  </form>
+  <div id="panel" hidden>
+    <div class="kpis" id="kpis"></div>
+    <div class="sub">
+      <strong>Calendar feed.</strong> This private, read-only link has its own token (not your owner key). Paste it into Google Calendar → Other calendars → From URL (or Apple Calendar → New Calendar Subscription). Inquiry dates show as tentative holds, booked dates as busy, and requested call times as 20-minute events.
+      <code id="feed"></code>
+      <div class="bar" style="margin:0"><button class="btn btn--sm" id="copy" type="button">Copy feed URL</button><button class="btn btn--sm btn--ghost" id="csv" type="button">Download CSV</button></div>
+    </div>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Event date</th><th>Client</th><th>Event</th><th>Venue</th><th>Guests / budget</th><th>Call time</th><th>Received</th><th>Status</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </div>
+</main>
+<script>
+(function(){
+  var raw = window.__API_BASE__, LOCAL=['localhost','127.0.0.1','[::1]'];
+  var API = raw.indexOf('__PORT_')===0 ? (LOCAL.indexOf(location.hostname)>-1 ? '' : null) : raw.replace(/\/$/,'');
+  var STATUSES=['new','contacted','consult-booked','proposal-sent','booked','lost','declined'];
+  var key='', feedToken='';
+  function abs(p){ return new URL(API + p, location.href).href; }
+  function el(t,txt,cls){ var e=document.createElement(t); if(txt!=null) e.textContent=txt; if(cls) e.className=cls; return e; }
+  function td(main, sub){ var c=el('td',main); if(sub){ c.append(el('small',sub)); } return c; }
+  function load(){
+    return fetch(API+'/api/admin/leads',{credentials:'same-origin',headers:{'X-Admin-Key':key}}).then(function(r){ if(r.status===401) throw new Error('That key is not right.'); if(!r.ok) throw new Error('Could not load leads.'); return r.json(); });
+  }
+  function render(list){
+    document.getElementById('panel').hidden=false;
+    var k=document.getElementById('kpis'); k.innerHTML='';
+    var open=list.filter(function(r){return ['new','contacted','consult-booked','proposal-sent'].indexOf(r.status)>-1}).length;
+    var booked=list.filter(function(r){return r.status==='booked'}).length;
+    var decided=list.filter(function(r){return ['booked','lost','declined'].indexOf(r.status)>-1}).length;
+    [['Total leads',list.length],['Open pipeline',open],['Booked',booked],['Close rate',decided?Math.round(booked/decided*100)+'%':'—']].forEach(function(x){ var d=el('div',null,'kpi'); d.append(el('b',String(x[1])), el('span',x[0])); k.append(d); });
+    var feed=abs('/api/admin/calendar.ics?token='+encodeURIComponent(feedToken));
+    document.getElementById('feed').textContent=feed;
+    var tb=document.getElementById('rows'); tb.innerHTML='';
+    if(!list.length){ var tr=el('tr'); var c=el('td','No inquiries yet. They will appear here as soon as the form is submitted.','empty'); c.colSpan=8; tr.append(c); tb.append(tr); return; }
+    list.forEach(function(r){
+      var tr=el('tr');
+      tr.append(td(r.event_date, r.start_time||''));
+      tr.append(td(r.name+(r.partner_name?' & '+r.partner_name:''), [r.email, r.phone].filter(Boolean).join(' · ')));
+      tr.append(td(r.event_type, [r.package, r.addons].filter(Boolean).join(' · ')));
+      tr.append(td(r.venue||'—', r.city||''));
+      tr.append(td(r.guest_count?String(r.guest_count)+' guests':'—', r.budget||''));
+      tr.append(td(r.consult_at?r.consult_at.replace('T',' '):'—', r.heard_from?'via '+r.heard_from:''));
+      tr.append(td(r.created_at.slice(0,10), r.message?r.message.slice(0,140):''));
+      var sc=el('td'), s=el('select'); s.setAttribute('aria-label','Status for '+r.name);
+      STATUSES.forEach(function(v){ var o=el('option',v); o.value=v; if(v===r.status) o.selected=true; s.append(o); });
+      s.addEventListener('change',function(){
+        fetch(API+'/api/admin/leads/'+encodeURIComponent(r.uid)+'/status',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Admin-Key':key},body:JSON.stringify({status:s.value})})
+          .then(function(x){ if(!x.ok) throw 0; r.status=s.value; render(list); }).catch(function(){ alert('Could not update status.'); });
+      });
+      sc.append(s); tr.append(sc); tb.append(tr);
+    });
+  }
+  document.getElementById('login').addEventListener('submit',function(e){
+    e.preventDefault(); key=document.getElementById('key').value.trim(); var err=document.getElementById('err'); err.textContent='';
+    if(API===null){ err.textContent='Backend unavailable.'; return; }
+    load().then(function(j){ feedToken=j.feed_token; render(j.leads); }).catch(function(x){ err.textContent=x.message; });
+  });
+  document.getElementById('csv').addEventListener('click',function(){
+    fetch(API+'/api/admin/leads.csv',{credentials:'same-origin',headers:{'X-Admin-Key':key}}).then(function(r){ if(!r.ok) throw 0; return r.blob(); })
+      .then(function(b){ var a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='leads.csv'; document.body.append(a); a.click(); a.remove(); })
+      .catch(function(){ alert('Could not download CSV.'); });
+  });
+  document.getElementById('copy').addEventListener('click',function(){
+    var t=document.getElementById('feed').textContent; (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){ this.textContent='Copied'; }.bind(this)).catch(function(){ prompt('Copy this URL', t); });
+  });
+})();
+</script>
+</body>
+</html>
